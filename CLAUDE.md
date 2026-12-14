@@ -14,7 +14,7 @@ iPad-Dauerbildschirm für den MSFS 2024 mit VATSIM: Pilot-Modus (CDM-Slot, Frequ
 - Die ganze App steckt in `index.html` (Markup, CSS, JavaScript), kein Build. Bibliotheken und Schriften nur aus `vendor/`, keine CDNs.
 - Daten-Branches, von GitHub Actions gefüllt (nie von Hand ändern):
   - `stands` – Stände/Gates aller Flughäfen aus OpenStreetMap (`.github/workflows/stands.yml`, `.github/scripts/stands.py`, zweimal täglich, `_status.json` mit Kacheln und Verdachtsfällen)
-  - `atc` – `runways.json` (OurAirports) und `tracons.json` (`atc-data.yml`, täglich)
+  - `atc` – `runways.json`, `thresholds.json` (OurAirports; Schwellen für den Landebericht des ASL Pad) und `tracons.json` (`atc-data.yml`, täglich)
   - `data` – VATSIM-UK-Standzuweisungen (`ukcp-stands.yml`, alle 5 min)
 - Alle drei Workflows pushen mit Wiederholung (GitHub antwortet manchmal „Internal Server Error“). Logs der Actions sind aus
   der Agenten-Umgebung oft nicht abrufbar; den Status dann aus `_status.json` im jeweiligen Branch lesen.

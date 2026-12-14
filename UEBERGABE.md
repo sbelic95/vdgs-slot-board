@@ -1,7 +1,7 @@
 # Übergabe: VDGS Slot Board
 
 Projektübergabe für die Weiterentwicklung (z. B. mit ChatGPT oder einem anderen Entwickler).
-Stand: 28.10.2026.
+Stand: 14.12.2026.
 
 ## 1. Was die App ist
 
@@ -47,7 +47,7 @@ Live-Adresse: https://sbelic95.github.io/vdgs-slot-board/ · Code: https://githu
 | `bridge/vdgs_bridge.py`, `bridge/ANLEITUNG-BRIDGE.md`, `bridge/requirements.txt` | Simulator-Bridge für MSFS (Python) und ihre Anleitung |
 | `bridge/installer/VDGS-Setup.iss`, `info-de.txt`, `info-en.txt`, `icon.ico` | Inno-Setup-Skript für `VDGS-Setup.exe` (flightsim.to) |
 | `.github/workflows/ukcp-stands.yml`, `.github/workflows/stands.yml`, `.github/scripts/stands.py` | GitHub-Jobs: VATSIM-UK-Stands (5 min, Zweig `data`), Stand-Daten (zweimal täglich, alle Flughäfen, Zweig `stands`) |
-| `.github/workflows/atc-data.yml` | GitHub-Job täglich: Anflugbereiche (`tracons.json`, SimAware TRACON Project) und Pisten (`runways.json`, OurAirports), Zweig `atc` |
+| `.github/workflows/atc-data.yml` | GitHub-Job täglich: Anflugbereiche (`tracons.json`, SimAware TRACON Project) und Pisten (`runways.json`, OurAirports) und Pistenschwellen (`thresholds.json`: je Flughafen und Piste `[lat, lon, versetzte Schwelle ft, Höhe ft]`, für den Landebericht im ASL Pad), Zweig `atc` |
 | `ANLEITUNG.md` | Bedienungsanleitung für den Piloten (Online stellen, iPad, Status) |
 | `UEBERGABE.md` | Diese Datei |
 
@@ -298,7 +298,9 @@ Sobald der eigene Flug in der Luft ist (VATSIM-Groundspeed über 60 kt oder ATOT
   - Die App-Dateien lädt sie beim Start von GitHub Pages nach `bridge/app/`.
   - `--app-dir` nimmt stattdessen einen lokalen Ordner.
 - **Schnittstelle:**
-  - `GET /sim` → JSON mit `vdgsBridge: true`, `connected`, `lat`, `lon`, `alt`, `gs`, `ias`, `hdg`, `vs`, `onGround`, `com1`, `com1sb`, `squawk`, `title`, `atcId`, `age`
+  - `GET /sim` → JSON mit `vdgsBridge: true`, `connected`, `lat`, `lon`, `alt`, `gs`, `ias`, `hdg`, `vs`, `onGround`, `com1`, `com1sb`, `squawk`, `title`, `atcId`, `age`; seit 14.12.2026 auch `touchdown` für den Landebericht des ASL Pad: `{id, t, fpm, g, pitch, bank, lat, lon, hdg, ias, gs, bounces, done, final}`
+    (Sinkrate aus `PLANE TOUCHDOWN NORMAL VELOCITY`, sonst letzte Vertikalgeschwindigkeit; G und Hüpfer: in Bodennähe < 500 ft liest die Bridge 10-mal pro Sekunde
+    und lässt GSX/Fenix dann aus; `done` nach 4 s, `final` nach 20 s). Testmodus `--test-landing` (A320 landet immer wieder in Belgrad, mit einem Hüpfer)
   - `POST /sim/com1` `{mhz, target: "standby"|"active"}` → MSFS-Events `COM_STBY_RADIO_SET_HZ` / `COM_RADIO_SET_HZ` (Hz, auch 8,33 kHz). Erlaubt sind 118,000 bis 136,990 MHz.
   - `POST /sim/squawk` `{code: "2341"}` → `XPNDR_SET` (BCD), nur Ziffern 0–7
 - `--test`: Test-Flugzeug ohne Simulator; die Befehle ändern dann nur die Testwerte.

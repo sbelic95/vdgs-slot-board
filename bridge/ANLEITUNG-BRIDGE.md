@@ -93,6 +93,10 @@ Was man braucht: MSFS 2020 (ab SU12) oder 2024, GSX Pro und/oder den Fenix A320 
 Simulator-Variablen (`FSDT_GSX_…`) gelesen, wie es das freie Tool Fenix2GSX macht. Läuft GSX nicht, zeigt das Pad das an.
 Ausprobieren ohne Simulator: `VDGS-Bridge.exe --test-gsx` (ein A320 am Gate in Belgrad, die Dienste laufen von selbst).
 
+**Landebericht im ASL Pad:** Beim Aufsetzen misst die Bridge Sinkrate (den Wert, den MSFS selbst beim Aufsetzen festhält), G-Last und Hüpfer.
+Das Pad zeigt dazu Piste, Abstand hinter der Schwelle und von der Mittellinie und schreibt es ins Logbuch. Dazu kommt der Treibstoff an Bord
+live ins Pad (Fuel Checks tragen sich selbst ein). Ausprobieren ohne Simulator: `VDGS-Bridge.exe --test-landing`.
+
 Warum über die Bridge und nicht über github.io? Eine https-Seite darf Geräte im Heimnetz (http://192.168…) nicht abfragen.
 Über die Bridge kommt das Pad aus dem Heimnetz – dann klappt es. Windows-Firewall: privaten Netzwerken erlauben.
 

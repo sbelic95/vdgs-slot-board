@@ -1,6 +1,6 @@
 # Daily: approach areas (TRACONs) from the VATSIM SimAware TRACON project, made compact for the app.
 # Needed to recognise approach stations whose callsign is not the airport ICAO (e.g. IST_W_APP, NY_CAM_APP).
-# Published as tracons.json on the "atc" branch (read via raw.githubusercontent.com).
+# Also runways.json and thresholds.json (OurAirports). Published on the "atc" branch (read via raw.githubusercontent.com).
 name: ATC data
 
 on:
@@ -50,7 +50,12 @@ jobs:
               except ValueError:  # missing: take it from the runway number (25C -> 250)
                   digits = "".join(c for c in ident if c.isdigit())
                   return int(digits) * 10 if digits else None
-          out = {}
+          out, ends = {}, {}
+          def num(x, nd=None):
+              try:
+                  return round(float(x), nd) if nd is not None else round(float(x))
+              except ValueError:
+                  return None
           for r in csv.DictReader(open("runways.csv", encoding="utf-8")):
               a = r["airport_ident"]
               if a not in sched or r["closed"] == "1":
@@ -60,8 +65,14 @@ jobs:
                   continue
               out.setdefault(a, []).append([r["le_ident"], hdg(r["le_heading_degT"], r["le_ident"]),
                                             r["he_ident"], hdg(r["he_heading_degT"], r["he_ident"]), length])
+              # thresholds for the ASL Pad landing report: {ICAO: {runway: [lat, lon, displaced threshold ft, elevation ft]}}
+              for e in ("le", "he"):
+                  lat, lon = num(r[e + "_latitude_deg"], 5), num(r[e + "_longitude_deg"], 5)
+                  if r[e + "_ident"] and lat is not None and lon is not None:
+                      ends.setdefault(a, {})[r[e + "_ident"]] = [lat, lon, num(r[e + "_displaced_threshold_ft"]) or 0, num(r[e + "_elevation_ft"])]
           json.dump(out, open("pub/runways.json", "w"), separators=(",", ":"))
-          print(len(out), "airports with runways")
+          json.dump(ends, open("pub/thresholds.json", "w"), separators=(",", ":"))
+          print(len(out), "airports with runways,", len(ends), "with thresholds")
           PY
       - name: Publish
         env:
@@ -73,7 +84,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .
-          git commit -qm "TRACON areas (vatsimnetwork/simaware-tracon-project), runways (OurAirports)"
+          git commit -qm "TRACON areas (vatsimnetwork/simaware-tracon-project), runways and thresholds (OurAirports)"
           # GitHub sometimes answers a push with "Internal Server Error": try again a few times before failing
           for i in 1 2 3 4; do
             git push -qf "https://x-access-token:${TOKEN}@github.com/${REPO}.git" atc && exit 0
