@@ -5,6 +5,7 @@ Runs on the simulator PC. It
   * serves the VDGS app in your home network, e.g. http://192.168.1.20:8770 (open that on the iPad),
   * lets the iPad tune COM1 and set the squawk,
   * reads GSX Pro (ground services) and can call them from the ASL Pad,
+  * measures the touchdown (rate of descent, G load, bounces) for the ASL Pad logbook,
   * sees the Fenix A320 (its EFB and data on port 8083),
   * serves the ASL Pad at http://<this PC>:8770/pad/ - the pad then shows all of this live.
 
@@ -136,9 +137,13 @@ def read_loop():
                 except Exception:  # not offered by every simulator version
                     v = None
                 snap[key] = None if v is None else (bool(v) if key == "parkingBrake" else int(v) != 3)  # state 3 = no pushback
-            gsx, fenix = read_gsx(), read_fenix()
+            now = time.time()
+            fast = track_landing(snap["onGround"], svar("PLANE ALT ABOVE GROUND", "Feet"), svar("VERTICAL SPEED", "Feet per minute"),
+                                 svar("G FORCE", "GForce"), now, read_touchdown, snap)
+            # close to the ground ten readings a second (touchdown, G, bounces); GSX and Fenix then keep their last values
+            gsx, fenix = (state.get("gsx"), state.get("fenix")) if fast and state.get("connected") else (read_gsx(), read_fenix())
             with lock:
-                state.update(snap, gsx=gsx, fenix=fenix, connected=True, error="", t=time.time())
+                state.update(snap, gsx=gsx, fenix=fenix, touchdown=LAND["td"], connected=True, error="", t=now)
         except Exception as e:
             with lock:
                 if state["connected"] or state["error"] != str(e):
@@ -152,7 +157,7 @@ def read_loop():
             sim["sm"] = sim["aq"] = None
             time.sleep(4)
             continue
-        time.sleep(1)
+        time.sleep(0.1 if fast else 1)
 
 
 def test_loop():
@@ -199,6 +204,39 @@ def test_ground_loop():
         time.sleep(1)
 
 
+def test_landing_loop():
+    """--test-landing: an A320 on final to Belgrade runway 30, lands (with a small bounce), rolls out and starts again after 90 s."""
+    with lock:
+        state.update(com1=118.100, com1sb=121.700, squawk="2000", title="Test A320 (landing)", atcId="ASL328")
+    # final approach course 301° true to the runway 30 threshold (test position), 3° glide path
+    thr, crs = (44.8100, 20.3240), 301.0
+    while True:
+        LAND.update(air=False, airSince=0.0, agl=None, vs=0.0, gmax=0.0, td=None)
+        t0 = time.time()
+        while True:
+            el = time.time() - t0
+            dist_nm = 2.6 - el * 140 / 3600  # 140 kt over the ground; touchdown about 300 m past the threshold
+            x = -(dist_nm + 0.16)  # NM after the touchdown point
+            if x > 1.0:
+                break
+            agl = max(0.0, -x * 6076 * math.tan(math.radians(3)))
+            bounce = 0.01 < x < 0.03  # a little hop just after touchdown
+            on_ground = agl <= 0.5 and not bounce
+            d = dist_nm * 1.852 / 111.2
+            lat = thr[0] - d * math.cos(math.radians(crs))
+            lon = thr[1] - d * math.sin(math.radians(crs)) / math.cos(math.radians(thr[0]))
+            gs = 140 if x < 0 else max(20, 140 - x * 160)
+            vs = -720 if agl > 0 else 0
+            g = 1.0 if not on_ground else (1.38 if x < 0.01 else 1.05)
+            snap = {"lat": lat, "lon": lon, "alt": round(328 + agl), "gs": round(gs), "ias": round(gs), "hdg": round(crs), "vs": vs, "onGround": on_ground}
+            fast = track_landing(on_ground, agl if not bounce else 3.0, vs if not bounce else 60, g, time.time(),
+                                 lambda: {"fpm": 162.0, "pitch": 4.1, "bank": 0.6, "lat": lat, "lon": lon, "hdg": crs}, snap)
+            with lock:
+                state.update(snap, fuelKg=2600, weightKg=61200, touchdown=LAND["td"], connected=True, error="", t=time.time())
+            time.sleep(0.1 if fast else 1)
+        time.sleep(90)
+
+
 def send_event(name, value):
     if TEST:  # pretend: change the values the app reads back
         with lock:
@@ -213,6 +251,75 @@ def send_event(name, value):
     if sim["sm"] is None:
         raise RuntimeError("simulator not connected")
     Event(name.encode(), sim["sm"])(value)
+
+
+# ---------- landing: rate of descent, G load and bounces at touchdown (ASL Pad logbook) ----------
+# MSFS keeps the touchdown values itself (PLANE TOUCHDOWN … simvars); near the ground the bridge reads ten times a second
+# for the G load and the bounces. The pad works out where on the runway it was (distance past the threshold, centreline).
+svars = {}
+LAND = {"air": False, "airSince": 0.0, "agl": None, "vs": 0.0, "gmax": 0.0, "td": None}
+
+
+def svar(name, unit):
+    """A simulation variable in the unit asked for (SimConnect converts it), None when the simulator does not offer it."""
+    r = svars.get((name, unit))
+    try:
+        if r is None or r.sm is not sim["sm"]:
+            from SimConnect.RequestList import Request
+            r = svars[(name, unit)] = Request((name.encode(), unit.encode()), sim["sm"], _time=0)
+        v = r.value
+        return None if v is None else float(v)
+    except Exception:
+        return None
+
+
+def read_touchdown():
+    """The simulator's own touchdown values (MSFS 2020 since SU5 and MSFS 2024)."""
+    return {"fpm": svar("PLANE TOUCHDOWN NORMAL VELOCITY", "Feet per minute"), "pitch": svar("PLANE TOUCHDOWN PITCH DEGREES", "Degrees"),
+            "bank": svar("PLANE TOUCHDOWN BANK DEGREES", "Degrees"), "lat": svar("PLANE TOUCHDOWN LATITUDE", "Degrees"),
+            "lon": svar("PLANE TOUCHDOWN LONGITUDE", "Degrees"), "hdg": svar("PLANE TOUCHDOWN HEADING DEGREES TRUE", "Degrees")}
+
+
+def track_landing(on_ground, agl, vs, g, now, touchdown, pos=None):
+    """Follows the aircraft near the ground; LAND["td"] is the last landing for the pad:
+    {id, t, fpm (negative = down), g, pitch, bank, lat, lon, hdg, ias, gs, bounces, done}. Returns True while near the ground."""
+    td = LAND["td"]
+    if not on_ground:
+        if not LAND["air"]:
+            LAND.update(air=True, airSince=now)
+        if vs is not None:
+            LAND["vs"] = vs
+        if agl is not None and agl > 50:
+            LAND["gmax"] = 0.0
+        LAND["agl"] = agl
+    else:
+        if LAND["air"]:
+            LAND["air"] = False
+            flown = now - LAND["airSince"]
+            if td and not td.get("final") and now - td["t"] < 20:
+                td["bounces"] += 1  # back on the runway after a bounce
+            elif flown > 60:  # a real flight (not a hop while taxiing)
+                v = touchdown() or {}
+                fpm = v.get("fpm")
+                pos = pos or {}
+                LAND["td"] = td = {"id": int(now), "t": now, "fpm": -round(abs(fpm)) if fpm else round(min(0.0, LAND["vs"])),
+                                   "src": "sim" if fpm else "vs", "g": round(max(g or 0.0, 1.0), 2),
+                                   "pitch": round(v["pitch"], 1) if v.get("pitch") is not None else None,
+                                   "bank": round(v["bank"], 1) if v.get("bank") is not None else None,
+                                   "lat": v.get("lat") or pos.get("lat"), "lon": v.get("lon") or pos.get("lon"),
+                                   "hdg": round(v["hdg"]) if v.get("hdg") is not None else pos.get("hdg"),
+                                   "ias": pos.get("ias"), "gs": pos.get("gs"), "bounces": 0, "done": False, "final": False}
+                LAND["gmax"] = g or 0.0
+        if td and not td["final"]:
+            if g is not None:
+                LAND["gmax"] = max(LAND["gmax"], g)
+                td["g"] = round(max(LAND["gmax"], 1.0), 2)
+            if now - td["t"] > 4:
+                td["done"] = True  # G and first bounce are in
+            if now - td["t"] > 20:
+                td["final"] = True
+    near = (not on_ground and (LAND["agl"] is None or LAND["agl"] < 500)) or bool(td and not td["final"])
+    return near
 
 
 # ---------- GSX Pro (FSDreamTeam): ground services, read and called through its L: variables ----------
@@ -609,13 +716,14 @@ def main():
     ap.add_argument("--test", action="store_true", help="no simulator: a pretend aircraft, to try the setup")
     ap.add_argument("--test-push", action="store_true", help="no simulator: an aircraft at the gate that pushes back every 80 s")
     ap.add_argument("--test-gsx", action="store_true", help="no simulator: an A320 at the gate with GSX services you can call from the ASL Pad")
+    ap.add_argument("--test-landing", action="store_true", help="no simulator: an A320 landing in Belgrade again and again (landing report in the ASL Pad)")
     ap.add_argument("--pad-dir", help="serve the ASL Pad from this folder instead of GitHub Pages (testing)")
     ap.add_argument("--no-browser", action="store_true", help="do not open the connect page (QR code) on start")
     ap.add_argument("--media", help="folder with your videos for the passenger screen (default: Videos\\VDGS)")
     ap.add_argument("--open-media", action="store_true", help="open the video folder in Explorer and exit")
     args = ap.parse_args()
     global APP_DIR, TEST, MEDIA_DIR, PAD_DIR
-    TEST = args.test or args.test_push or args.test_gsx
+    TEST = args.test or args.test_push or args.test_gsx or args.test_landing
     if args.pad_dir:
         PAD_DIR = os.path.abspath(args.pad_dir)
     if args.media:
@@ -633,7 +741,7 @@ def main():
     if TEST:
         state["sim"] = "TEST"
         print("Test mode: pretend aircraft, no simulator needed.")
-    threading.Thread(target=test_ground_loop if args.test_gsx else test_push_loop if args.test_push else test_loop if TEST else read_loop, daemon=True).start()
+    threading.Thread(target=test_landing_loop if args.test_landing else test_ground_loop if args.test_gsx else test_push_loop if args.test_push else test_loop if TEST else read_loop, daemon=True).start()
     try:
         srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     except OSError as e:
